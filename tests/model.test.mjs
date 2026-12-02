@@ -1,7 +1,7 @@
 // The panel's data model: what counts as a chat file, how one chat becomes one list. node --test tests/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { kindOf, noPlay, textPaths, Store, byDay, plural, dayLabel, whenLabel, nameParts, fmtDur, counts, lbSeq, keyOf } from "../web/model.js";
+import { kindOf, noPlay, textPaths, Store, byDay, plural, dayLabel, whenLabel, nameParts, fmtDur, counts, lbSeq, keyOf, hiddenName, FILE_EXTS } from "../web/model.js";
 
 const NOW = new Date(2026, 11, 2, 9, 40).getTime();   // 2 Dec 2026 09:40 local
 const at = (d, h = 10, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
@@ -107,8 +107,44 @@ test("lightbox goes through images and videos that were sent or attached, in fee
   ]);
   s.verdicts({ "C:\\d\\t.mp4": "open" });
   const all = s.files();
-  assert.deepEqual(lbSeq(all).map((f) => f.name), ["v.mp4", "a.png"]);
-  assert.deepEqual(lbSeq(all.filter((f) => f.kind === "video")).map((f) => f.name), ["v.mp4"]);
+  // a picture or video named in the text opens in the same viewer and is counted with the rest (k of N)
+  assert.deepEqual(lbSeq(all).map((f) => f.name), ["t.mp4", "v.mp4", "a.png"]);
+  assert.deepEqual(lbSeq(all.filter((f) => f.kind === "video")).map((f) => f.name), ["t.mp4", "v.mp4"]);
+});
+
+test("AGENTS.md and CLAUDE.md are not chat files: sent, attached or named in text, in any folder and letter case", () => {
+  const s = new Store();
+  s.add([
+    sent(1, at(1), "C:\\d\\AGENTS.md"), sent(2, at(1), "/Users/me/x/CLAUDE.md"), sent(3, at(1), "C:\\d\\notes.md"),
+    { seq: 4, ts: at(1), kind: "in", text: "", attachments: [{ path: "C:\\a\\claude.md", name: "claude.md", mime: "text/markdown" }] },
+    { seq: 5, ts: at(1), kind: "out", text: "см. C:\\w\\agents.MD и D:\\w\\Agents.md" },
+  ]);
+  assert.deepEqual(s.pending(), []);
+  assert.deepEqual(s.files().map((f) => f.name), ["notes.md"]);
+  assert.equal(hiddenName("C:\\x\\CLAUDE.local.md"), false);
+});
+
+test("the extensions the panel asks the hub for are all of its kinds", () => {
+  assert.ok(FILE_EXTS.includes("png") && FILE_EXTS.includes("mov") && FILE_EXTS.includes("htm") && FILE_EXTS.includes("markdown"));
+  assert.ok(FILE_EXTS.every((e) => /^[a-z0-9]{1,8}$/.test(e)));
+});
+
+test("the panel leaves the core's markup alone: no .side-toggle, no #app > .side, no main", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../web/main.js", import.meta.url), "utf8");
+  for (const bad of ["side-toggle", "#app > .side", "#app > main", 'querySelector("main")', "querySelector('main')"]) {
+    assert.equal(src.includes(bad), false, `main.js reads or touches ${bad}`);
+  }
+});
+
+test("on opening the panel reads one part; older parts only on a press (no loop over the history at load)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../web/main.js", import.meta.url), "utf8");
+  const load = /async function load\(P\) \{([\s\S]*?)\n\}/.exec(src)[1];
+  assert.equal(/\b(while|for)\s*\(/.test(load), false, "load() loops");
+  assert.equal((load.match(/await part\(/g) || []).length, 1);
+  assert.match(src, /a === "older"\) older\(P\)/);
+  assert.equal((src.match(/(?<!function )\bolder\(P\)/g) || []).length, 1,"older() is called from somewhere but the button");
 });
 
 test("counts per type for the filter; a type with no files is absent", () => {

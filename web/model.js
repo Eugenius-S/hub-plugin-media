@@ -9,6 +9,10 @@ const EXT = {
 const KIND_OF = {};
 for (const [k, list] of Object.entries(EXT)) for (const e of list) KIND_OF[e] = k;
 export const KINDS = ["img", "video", "html", "md"];
+// What the panel asks the hub's files API for (?ext=…): every extension of its kinds.
+export const FILE_EXTS = Object.values(EXT).flat();
+// Agent instruction files are not the chat's work: not shown, not counted.
+export const hiddenName = (p) => /^(agents|claude)\.md$/i.test(String(p || "").split(/[\\/]/).pop());
 
 const extOf = (name) => { const m = /\.([A-Za-z0-9]+)$/.exec(name || ""); return m ? m[1].toLowerCase() : ""; };
 export const baseName = (p) => String(p || "").split(/[\\/]/).pop();
@@ -71,17 +75,18 @@ export class Store {
       if (r.seq < this.minSeq) this.minSeq = r.seq;
       if (r.kind === "file") {
         const name = r.name || baseName(r.source || r.path), kind = kindOf(name) || kindOf(r.path);
-        if (!kind) continue;
+        if (!kind || hiddenName(name)) continue;
         const origin = r.source || r.path;
         this.put({ id: `s${r.seq}`, seq: r.seq, ts: r.ts, src: "sent", kind, name, dir: dirName(origin), path: r.path, source: origin, caption: r.caption || "", noplay: kind === "video" && noPlay(name), isNew: fresh });
       } else if (r.kind === "in" || r.kind === "out") {
         (r.attachments || []).forEach((a, i) => {
           const kind = kindOfAttachment(a);
-          if (!kind || !a.path) return;
           const name = a.name || baseName(a.path);
+          if (!kind || !a.path || hiddenName(name) || hiddenName(a.path)) return;
           this.put({ id: `o${r.seq}.${i}`, seq: r.seq + i / 100, ts: r.ts, src: "owner", kind, name, dir: dirName(a.path), path: a.path, source: a.path, size: a.size, noplay: kind === "video" && noPlay(name), isNew: fresh });
         });
         for (const p of textPaths(r.text)) {
+          if (hiddenName(p)) continue;
           const k = keyOf(p), was = this.mentions.get(k);
           if (!was || was.seq < r.seq) this.mentions.set(k, { path: p, ts: r.ts, seq: r.seq, live: fresh || (was ? was.live : false) });
         }
@@ -128,8 +133,8 @@ export class Store {
   }
 }
 
-// What the viewer steps through: pictures and videos the hub can serve (sent or attached), in feed order.
-export const lbSeq = (list) => list.filter((f) => f.src !== "text" && (f.kind === "img" || f.kind === "video"));
+// What the viewer steps through: every picture and video of the list (sent, attached or named in text), in feed order.
+export const lbSeq = (list) => list.filter((f) => f.kind === "img" || f.kind === "video");
 
 export function counts(list) {
   const c = { all: list.length };
