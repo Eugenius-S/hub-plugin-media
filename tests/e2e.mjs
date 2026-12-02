@@ -19,7 +19,8 @@ const OUT = path.join(ROOT, "tests", "out");
 const FX = path.join(OUT, "fx");
 const SHOTS = process.env.SHOTS || path.join(OUT, "shots");
 const FFMPEG = process.env.FFMPEG || "ffmpeg";
-const ONLY = process.argv.slice(2);
+const SERVE = process.argv.includes("--serve");   // a stand for hand checks: the same server, no browser, held until stopped
+const ONLY = process.argv.slice(2).filter((a) => a !== "--serve");
 if (!fs.existsSync(path.join(STATIC, "index.html"))) { console.error(`no hub page in ${STATIC} (set HUB_CODE)`); process.exit(2); }
 fs.mkdirSync(FX, { recursive: true });
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -119,7 +120,27 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
   ".mp4": "video/mp4", ".md": "text/markdown; charset=utf-8", ".json": "application/json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 const type = (p) => TYPES[path.extname(p).toLowerCase()] || "application/octet-stream";
 
-function serve(chat) {
+// Switches of the stand (/__stand): the hub answers 500 to history, drops the connection, answers slowly.
+const stand = { error: false, offline: false, slow: 0, added: 0 };
+const ON = (v) => v === "1" || v === "on" || v === "true";
+
+function standPage(url) {
+  const st = (on) => (on ? "<b>вкл</b>" : "выкл");
+  const a = (q, t) => `<a class="s" href="/__stand?${q}">${t}</a>`;
+  const chat = (n, t) => `<li><a href="${url}/#/s/${n}" target="_blank">${n}</a>: ${t}</li>`;
+  return `<!doctype html><meta charset="utf-8"><title>Media stand</title>
+<style>body{font:15px/1.5 system-ui;margin:32px;max-width:720px}a.s{margin-left:12px}li{margin:4px 0}</style>
+<h1>Стенд «Медиа»</h1><p>Страница ядра с выдуманными чатами, живой хаб не трогает. Открой чат, кнопка «Медиа» в шапке.</p>
+<ul>${chat("demo", "все виды: картинки, webm, mov, битый mp4, html, md, файлы, которых нет на диске, пути из текста")}
+${chat("empty", "чат без файлов")}${chat("many", "400 картинок на трёх страницах истории")}</ul>
+<h2>Переключатели</h2><ul>
+<li>Ошибка 500 на загрузке истории: ${st(stand.error)} ${a("error=1", "включить")}${a("error=0", "выключить")} (открой панель заново или нажми «Повторить»)</li>
+<li>Офлайн, хаб рвёт связь на истории и ленте: ${st(stand.offline)} ${a("offline=1", "включить")}${a("offline=0", "выключить")}</li>
+<li>Медленный ответ истории, 3 с: ${st(stand.slow > 0)} ${a("slow=3000", "включить")}${a("slow=0", "выключить")}</li>
+<li>Новый файл в demo: ${a("add=img", "картинка")}${a("add=video", "видео")} (добавлено: ${stand.added})</li></ul>`;
+}
+
+function serve(chat, fx) {
   const clients = new Set();
   let seq = 5000, port = 0;
   const rev = () => Object.fromEntries(Object.entries(chat).map(([n, l]) => [n, l.length ? l[l.length - 1].rev : 0]));
@@ -168,14 +189,35 @@ function serve(chat) {
     const u = new URL(req.url, "http://x"), q = u.searchParams, p = u.pathname;
     let body = "";
     for await (const c of req) body += c;
+    const addRow = (session, r) => {   // a row in a chat, as a session would write it
+      const list = chat[session];
+      const at = 9000 + list.length + Math.floor(Math.random() * 1e6);
+      const rr = { seq: at, k: list.length, rev: list[list.length - 1].rev + 1, ts: Date.now() / 1000, ...r };
+      if (rr.kind === "file") { rr.path = ATT(at, rr.name); disk.set(keyOf(rr.path), r.real); delete rr.real; }
+      list.push(rr);
+      pushSnap();
+    };
+    if (p === "/__stand") {
+      if (q.has("error")) stand.error = ON(q.get("error"));
+      if (q.has("offline")) stand.offline = ON(q.get("offline"));
+      if (q.has("slow")) stand.slow = Math.max(0, +q.get("slow") || 0);
+      if (q.has("add")) {
+        const n = ++stand.added, video = q.get("add") === "video", name = video ? `new-clip-${n}.webm` : `new-shot-${n}.png`;
+        addRow("demo", { kind: "file", name, source: `${WIN}\\stand\\${name}`, caption: null, image: !video, video, real: video ? fx.webm : fx.tall });
+      }
+      if (q.size) { res.writeHead(303, { Location: "/__stand" }); return res.end(); }
+      res.writeHead(200, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store" });
+      return res.end(standPage(`http://127.0.0.1:${port}`));
+    }
+    if (p === "/api/history" || p === "/api/timeline") {
+      if (stand.offline) return req.socket.destroy();
+      if (stand.slow) await new Promise((ok) => setTimeout(ok, stand.slow));
+      if (stand.error && p === "/api/history") return json(res, 500, {});
+    }
     if (req.method === "POST") {
       if (p === "/__add") {   // the test adds a row to a chat, as a session would
-        const { session, row: r } = JSON.parse(body), list = chat[session];
-        const at = 9000 + list.length + Math.floor(Math.random() * 1e6);
-        const rr = { seq: at, k: list.length, rev: list[list.length - 1].rev + 1, ts: Date.now() / 1000, ...r };
-        if (rr.kind === "file") { rr.path = ATT(at, rr.name); disk.set(keyOf(rr.path), r.real); delete rr.real; }
-        list.push(rr);
-        pushSnap();
+        const { session, row: r } = JSON.parse(body);
+        addRow(session, r);
         return json(res, 200, { ok: true });
       }
       if (p === "/api/paths") {
@@ -230,7 +272,7 @@ function serve(chat) {
     if (p.startsWith("/api/")) return json(res, 200, {});
     json(res, 404, { error: "no page" });
   });
-  return new Promise((ok) => srv.listen(0, "127.0.0.1", () => {
+  return new Promise((ok) => srv.listen(SERVE ? +(process.env.PORT || 0) : 0, "127.0.0.1", () => {
     port = srv.address().port;
     ok({ port, url: `http://127.0.0.1:${port}`, close: () => { for (const c of clients) c.destroy(); srv.closeAllConnections?.(); return new Promise((r) => srv.close(r)); } });
   }));
@@ -254,7 +296,16 @@ const expect = (cond, what) => { if (!cond) throw new Error(what); };
 
 const fx = fixtures();
 const chat = chats(fx);
-const srv = await serve(chat);
+const srv = await serve(chat, fx);
+if (SERVE) {
+  console.log(`Media stand: ${srv.url}/#/s/demo  (chats: demo, empty, many)`);
+  console.log(`switches (error 500, offline, slow, a new file): ${srv.url}/__stand`);
+  console.log("held until stopped: Ctrl+C or kill");
+  const stop = async () => { await srv.close(); process.exit(0); };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  await new Promise(() => {});
+}
 const browser = await chromium.launch({ headless: true });
 const errors = [];
 
@@ -353,6 +404,21 @@ try {
     const back = await page.evaluate(() => document.activeElement?.dataset?.id);
     expect(back, "focus returns to a tile");
     void firstId;
+    await ctx.close();
+  });
+
+  await step("a video tile with no preview names its file: name, then the format below", async () => {
+    const { ctx, page } = await openPage();
+    await page.waitForSelector(".mp .tile");
+    for (const [file, base, ext] of [["master-prores.mov", "master-prores", "MOV"], ["cut-final.mp4", "cut-final", "MP4"]]) {
+      const t = page.locator(`.mp .tile[title$="${file}"]`);
+      await t.locator(".t-ph .t-nm").waitFor({ timeout: 20000 }).catch(async () => { throw new Error(`${file}: no name on the tile, it says "${(await t.innerText()).trim()}"`); });
+      const [nm, sm] = [await t.locator(".t-nm").innerText(), await t.locator(".t-ph small").innerText()];
+      expect(nm === base && sm === ext, `${file}: "${nm}" / "${sm}"`);
+    }
+    await page.locator(".mp .mp-day", { hasText: "Вчера" }).scrollIntoViewIfNeeded();
+    await shot(page, "build-video-names.png");
+    await shot(page, "build-video-names-tiles.png", { clip: await page.locator(".mp .dgrp", { hasText: "Вчера" }).boundingBox() });
     await ctx.close();
   });
 
@@ -483,6 +549,27 @@ try {
     await err.locator('[data-act="retry"]').click();
     await p.locator(".mp .tile").first().waitFor({ timeout: 10000 });
     await c.close();
+  });
+
+  await step("stand switches: error 500, offline and a new file from /__stand, as a person at the stand would", async () => {
+    const sw = async (q) => { const r = await fetch(`${srv.url}/__stand?${q}`, { redirect: "manual" }); expect(r.status === 303, `/__stand?${q}: ${r.status}`); };
+    const page0 = await (await fetch(`${srv.url}/__stand`)).text();
+    expect(page0.includes("#/s/demo") && page0.includes("error=1") && page0.includes("offline=1"), "the switches page");
+    try {
+      await sw("error=1");
+      const { ctx, page } = await openPage();
+      const err = page.locator('.mp [role="alert"]');
+      await err.waitFor({ timeout: 10000 });
+      await sw("error=0");
+      await err.locator('[data-act="retry"]').click();
+      await page.locator(".mp .tile img").first().waitFor({ timeout: 10000 });
+      await sw("offline=1");
+      await sw("add=img");
+      await page.locator(".mp").getByText("Нет связи с хабом").waitFor({ timeout: 10000 });
+      await sw("offline=0");
+      await page.locator('.mp .tile[title$="new-shot-1.png"]').waitFor({ timeout: 15000 });
+      await ctx.close();
+    } finally { await sw("error=0&offline=0&slow=0"); }
   });
 
   await step("no connection while open: a note, what loaded stays; back online the missed file comes", async () => {

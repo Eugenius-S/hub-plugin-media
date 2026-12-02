@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/model.test.mjs",
-    "e2e": "node tests/e2e.mjs"
+    "e2e": "node tests/e2e.mjs",
+    "stand": "node tests/e2e.mjs --serve"
   },
   "devDependencies": {
     "playwright": "1.65.1"

@@ -3,7 +3,7 @@
   "icon": "icon.svg",
   "description": "A Media button in the chat header: a right panel with every picture, video, HTML and MD file of this chat, for its whole history.",
   "why": "Files of a long chat get lost in the scroll. Here they are in one feed by day: pictures and videos open in a viewer over the chat, HTML and MD in Files in a new tab.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "hub": "^1.37",
   "web": "web/main.js",
   "css": ["web/media.css"],

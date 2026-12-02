@@ -273,7 +273,9 @@ function tile(P, f, now) {
   if (miss) inner = `<span class="t-ph">${ic("delete-file")}<span>${esc(S.miss)}</span></span>`;
   else if (text && f.kind === "video") inner = `<span class="t-ph">${ic("video")}<span class="t-nm">${esc(stem(f.name))}</span><small>${esc(S.in_files)}</small></span>`;
   else if (!thumb || fail) {
-    inner = `<span class="t-ph">${ic(fail ? "no-image" : ICON[f.kind])}<span>${esc(fail ? S.no_preview : (f.name.split(".").pop() || "").toUpperCase())}</span></span>`;
+    // no picture to tell the files apart: the name, and below it the format (or why there is no preview)
+    const ext = f.name.includes(".") ? f.name.split(".").pop().toUpperCase() : "";
+    inner = `<span class="t-ph">${ic(fail ? "no-image" : ICON[f.kind])}<span class="t-nm">${esc(stem(f.name))}</span>${fail || ext ? `<small>${esc(fail ? S.no_preview : ext)}</small>` : ""}</span>`;
     if (f.kind === "video" && !fail && !P.frameFail.has(f.id)) attr = ` data-vf="1"`;
   } else inner = `<img src="${esc(thumb)}" alt="" loading="lazy" decoding="async"><span class="t-cap">${esc(stem(f.name))}</span>`;
   if (text && !miss) extra = `<span class="t-out" title="${esc(S.out_tip)}">${ic("shortcut")}</span>`;

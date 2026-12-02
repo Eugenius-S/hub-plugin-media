@@ -25,7 +25,12 @@ Plugins → paste the repository link. Nothing to configure.
 npm install          # Playwright for the end-to-end run
 npm test             # the data model: node --test
 npm run e2e          # the real page of the core on a stand with synthetic chats
+npm run stand        # the same stand held open for a hand check, until Ctrl+C
 ```
+
+`npm run stand` (`PORT=…` for a fixed port) prints `http://127.0.0.1:<port>/#/s/demo` and keeps serving: chats `demo`
+(every kind of file, a .mov, a broken mp4, files gone from disk, paths in text), `empty` and `many` (400 pictures).
+Its `/__stand` page switches a 500 on history, offline (the hub drops the connection), a slow answer and adds a new file.
 
 `npm run e2e` serves the installed core's page (`HUB_CODE`, default: the hub's package folder) from a small Node server
 with synthetic chats (every file type, an empty chat, 400 pictures over three history pages), on its own headless
