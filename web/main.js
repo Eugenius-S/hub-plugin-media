@@ -83,7 +83,9 @@ const panelOpen = (name) => { const c = ctxs.get(name); return OPEN && (!sideApi
 const wanted = (P) => panelOpen(P.name) && !!P.root?.isConnected;
 
 /* ---------- the hub's addresses ---------- */
-const FILES = () => `${location.protocol}//${location.hostname}:${hub.snapshot()?.files_port || 8788}`;
+// where the hub's Files live: the page's own address of them first (the core and the mobile apps write it), else from the location
+const FILES = () => (typeof window.__hubFilesOrigin === "string" && window.__hubFilesOrigin ? window.__hubFilesOrigin.replace(/\/+$/, "")
+  : `${location.protocol}//${location.hostname}:${hub.snapshot()?.files_port || 8788}`);
 const fileUrl = (f, w) => `/api/file?path=${enc(f.path)}${w ? `&w=${w}` : ""}`;
 // a picture or video: through the hub's own file address; a path from text the hub only opens (a video) — from "Files"
 const mediaUrl = (f, w) => (f.src === "text" && !f.via?.file ? `${FILES()}/raw?path=${enc(f.path)}` : fileUrl(f, w));
